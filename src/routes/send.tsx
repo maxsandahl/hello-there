@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { MapGrid } from "@/signal/MapGrid";
+import { MapCanvas } from "@/signal/MapCanvas";
 import {
   SIZE,
   TILES,
@@ -10,6 +10,7 @@ import {
   sampleIsland,
   type MapData,
   type Tile,
+  FRESHWATER,
 } from "@/signal/map";
 import { FRAMES_PER_LOOP, FRAME_SYMBOLS, SUMMARY_FRAME, broadcastFrames } from "@/signal/protocol";
 import { Broadcaster, GAP_MS, SYNC_MS, type BroadcastStatus } from "@/signal/sender";
@@ -49,7 +50,7 @@ function loadMap(): MapData {
 function Send() {
   const [map, setMap] = useState<MapData>(() => emptyMap());
   const [loaded, setLoaded] = useState(false);
-  const [brush, setBrush] = useState<Tile>(3);
+  const [brush, setBrush] = useState<Tile>(FRESHWATER);
   const [speed, setSpeed] = useState(1);
   const [status, setStatus] = useState<BroadcastStatus | null>(null);
   const [starting, setStarting] = useState(false);
@@ -124,7 +125,7 @@ function Send() {
         e.preventDefault();
         void toggleBroadcast();
       } else if (k === "s") setBlackout((v) => !v);
-      else if (["1", "2", "3", "4"].includes(k)) setBrush((Number(k) - 1) as Tile);
+      else if (/^[1-8]$/.test(k)) setBrush((Number(k) - 1) as Tile);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -147,7 +148,7 @@ function Send() {
   );
 
   const playing = status !== null;
-  const springs = useMemo(() => Array.from(map).filter((t) => t === 3).length, [map]);
+  const springs = useMemo(() => Array.from(map).filter((t) => t === FRESHWATER).length, [map]);
 
   return (
     <main className="min-h-screen bg-[#0b1018] text-slate-100">
@@ -164,7 +165,8 @@ function Send() {
               ← Last Signal
             </Link>
           </div>
-          <MapGrid
+          <MapCanvas
+            showGrid
             map={map}
             onPaint={paint}
             highlightRow={status && status.frame < SIZE ? status.frame : undefined}
@@ -275,7 +277,7 @@ function Send() {
             <p>
               <kbd className="text-slate-300">B</kbd> or <kbd className="text-slate-300">Space</kbd>{" "}
               start/stop · <kbd className="text-slate-300">S</kbd> broken screen ·{" "}
-              <kbd className="text-slate-300">1–4</kbd> brush
+              <kbd className="text-slate-300">1–8</kbd> brush
             </p>
             <p className="mt-1">
               With the screen “broken”, press B: three beeps, then the map plays. A low beep means

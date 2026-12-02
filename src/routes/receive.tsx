@@ -2,8 +2,8 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Assembler } from "@/signal/assembler";
-import { MapGrid } from "@/signal/MapGrid";
-import { SIZE, sampleIsland } from "@/signal/map";
+import { MapCanvas } from "@/signal/MapCanvas";
+import { FRESHWATER, SIZE, routeToWater, sampleIsland, type Route as WaterRoute } from "@/signal/map";
 import { broadcastFrames } from "@/signal/protocol";
 import { Receiver, type ReceiverEvent } from "@/signal/receiver";
 import { Broadcaster } from "@/signal/sender";
@@ -113,7 +113,9 @@ function Receive() {
     receiver.current = r;
     selfTest.current = b;
     setListening(true);
-    await b.start(broadcastFrames(sampleIsland(), 7));
+    const sample = sampleIsland();
+    sample[5 * SIZE + 10] = FRESHWATER; // a spring for the route card
+    await b.start(broadcastFrames(sample, 7));
   };
 
   const clear = () => {
@@ -126,6 +128,7 @@ function Receive() {
   const a = assembler.current;
   const hidden = a.rows.map((r) => !r);
   const received = a.received;
+  const route: WaterRoute | null = a.status === "verified" ? routeToWater(a.map()) : null;
 
   return (
     <main className="min-h-[100dvh] bg-[#0b1018] px-4 py-5 text-slate-100">
@@ -144,7 +147,15 @@ function Receive() {
 
         <StatusBanner status={a.status} received={received} listening={listening} />
 
-        <MapGrid map={a.map()} hiddenRows={hidden} flashRow={flashRow} className="w-full" />
+        {a.status === "verified" && <RouteCard route={route} />}
+
+        <MapCanvas
+          map={a.map()}
+          hiddenRows={hidden}
+          flashRow={flashRow}
+          route={route}
+          className="w-full"
+        />
 
         {!listening ? (
           <div className="flex flex-col gap-2">
@@ -217,6 +228,30 @@ function StatusBanner({
   return (
     <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-center font-mono text-sm text-slate-200">
       {text}
+    </div>
+  );
+}
+
+function RouteCard({ route }: { route: WaterRoute | null }) {
+  if (!route) {
+    return (
+      <div className="rounded-xl border border-amber-300/30 bg-amber-300/10 px-4 py-3 text-sm text-amber-100">
+        The map has no crash site or no freshwater marked — no route to plot.
+      </div>
+    );
+  }
+  const km = route.meters >= 1000 ? `${(route.meters / 1000).toFixed(1)} km` : `${route.meters} m`;
+  const hours = Math.max(0.25, route.meters / 3000); // ~3 km/h through jungle
+  return (
+    <div className="rounded-xl border border-amber-300/40 bg-amber-300/10 px-4 py-3">
+      <p className="font-mono text-xs uppercase tracking-[0.25em] text-amber-300">Route to water</p>
+      <p className="mt-1 text-lg font-semibold">
+        Freshwater {km} {route.bearing} of the crash site
+      </p>
+      <p className="text-sm text-amber-100/80">
+        About {hours < 1 ? `${Math.round(hours * 60)} min` : `${hours.toFixed(1)} h`} on foot.
+        Follow the dashed line.
+      </p>
     </div>
   );
 }
