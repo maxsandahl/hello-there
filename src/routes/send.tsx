@@ -12,7 +12,13 @@ import {
   type Tile,
   FRESHWATER,
 } from "@/signal/map";
-import { FRAMES_PER_LOOP, FRAME_SYMBOLS, SUMMARY_FRAME, broadcastFrames } from "@/signal/protocol";
+import {
+  FRAMES_PER_LOOP,
+  FRAME_SYMBOLS,
+  SUMMARY_FRAME,
+  broadcastFrames,
+  type ToneSetName,
+} from "@/signal/protocol";
 import { Broadcaster, GAP_MS, SYNC_MS, type BroadcastStatus } from "@/signal/sender";
 
 export const Route = createFileRoute("/send")({
@@ -54,6 +60,7 @@ function Send() {
   const [speed, setSpeed] = useState(1);
   const [status, setStatus] = useState<BroadcastStatus | null>(null);
   const [starting, setStarting] = useState(false);
+  const [activeMode, setActiveMode] = useState<ToneSetName | null>(null);
   const [blackout, setBlackout] = useState(false);
   const [version, setVersion] = useState(0);
 
@@ -97,20 +104,32 @@ function Send() {
     if (b?.playing) b.update(framesFor(map));
   }, [map, framesFor]);
 
-  const toggleBroadcast = useCallback(async () => {
-    const b = broadcaster.current;
-    if (!b || starting) return;
-    if (b.playing) {
-      b.stop();
-      void b.beep(330, 350);
-      return;
-    }
-    setStarting(true);
-    b.symbolMs = SPEEDS[speed]!.ms;
-    await b.countdown(3);
-    await b.start(framesFor(mapRef.current));
-    setStarting(false);
-  }, [speed, starting, framesFor]);
+  /** Start the map in the given sound; pressing the same one again stops it. */
+  const toggleBroadcast = useCallback(
+    async (mode: ToneSetName) => {
+      const b = broadcaster.current;
+      if (!b || starting) return;
+      if (b.playing && b.mode === mode) {
+        b.stop();
+        setActiveMode(null);
+        void b.beep(330, 350);
+        return;
+      }
+      b.symbolMs = SPEEDS[speed]!.ms;
+      if (b.playing) {
+        // Switch straight between signal and music, no countdown.
+        await b.start(framesFor(mapRef.current), mode);
+        setActiveMode(mode);
+        return;
+      }
+      setStarting(true);
+      await b.countdown(3);
+      await b.start(framesFor(mapRef.current), mode);
+      setActiveMode(mode);
+      setStarting(false);
+    },
+    [speed, starting, framesFor],
+  );
 
   useEffect(() => {
     const b = broadcaster.current;
@@ -121,10 +140,12 @@ function Send() {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || e.metaKey || e.ctrlKey) return;
       const k = e.key.toLowerCase();
-      if (k === "b" || k === " ") {
+      if (k === " ") {
         e.preventDefault();
-        void toggleBroadcast();
-      } else if (k === "s") setBlackout((v) => !v);
+        void toggleBroadcast(broadcaster.current?.playing ? broadcaster.current.mode : "signal");
+      } else if (k === "b") void toggleBroadcast("signal");
+      else if (k === "m") void toggleBroadcast("music");
+      else if (k === "s") setBlackout((v) => !v);
       else if (/^[1-8]$/.test(k)) setBrush((Number(k) - 1) as Tile);
     };
     window.addEventListener("keydown", onKey);
@@ -245,22 +266,45 @@ function Send() {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void toggleBroadcast()}
-            className={`rounded-xl px-5 py-4 text-lg font-semibold transition-colors ${
-              playing
-                ? "bg-rose-500 text-white hover:bg-rose-400"
-                : "bg-amber-300 text-black hover:bg-amber-200"
-            }`}
-          >
-            {starting ? "Starting…" : playing ? "Stop broadcast (B)" : "Broadcast map (B)"}
-          </button>
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => void toggleBroadcast("signal")}
+              className={`rounded-xl px-4 py-4 text-left font-semibold transition-colors ${
+                playing && activeMode === "signal"
+                  ? "bg-rose-500 text-white hover:bg-rose-400"
+                  : "bg-amber-300 text-black hover:bg-amber-200"
+              }`}
+            >
+              <span className="block text-lg">
+                {playing && activeMode === "signal" ? "■ Stop" : "📡 Signal"}
+              </span>
+              <span className="block text-xs font-normal opacity-75">Data tones · B</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void toggleBroadcast("music")}
+              className={`rounded-xl px-4 py-4 text-left font-semibold transition-colors ${
+                playing && activeMode === "music"
+                  ? "bg-rose-500 text-white hover:bg-rose-400"
+                  : "bg-fuchsia-300 text-black hover:bg-fuchsia-200"
+              }`}
+            >
+              <span className="block text-lg">
+                {playing && activeMode === "music" ? "■ Stop" : "🎵 Music"}
+              </span>
+              <span className="block text-xs font-normal opacity-75">The map as a melody · M</span>
+            </button>
+          </div>
+          {starting && <p className="-mt-2 text-center text-sm text-slate-400">Starting…</p>}
 
           <div className="rounded-xl border border-white/10 bg-white/5 p-4 font-mono text-sm">
             {playing && status ? (
               <>
-                <p className="text-amber-300">● Transmitting · pass {status.loop}</p>
+                <p className={activeMode === "music" ? "text-fuchsia-300" : "text-amber-300"}>
+                  {activeMode === "music" ? "♪ Playing the map" : "● Transmitting"} · pass{" "}
+                  {status.loop}
+                </p>
                 <p className="mt-1 text-slate-300">
                   {status.frame === SUMMARY_FRAME
                     ? "Sending checksum"
@@ -275,13 +319,16 @@ function Send() {
 
           <div className="text-xs leading-relaxed text-slate-500">
             <p>
-              <kbd className="text-slate-300">B</kbd> or <kbd className="text-slate-300">Space</kbd>{" "}
-              start/stop · <kbd className="text-slate-300">S</kbd> broken screen ·{" "}
+              <kbd className="text-slate-300">B</kbd> signal ·{" "}
+              <kbd className="text-slate-300">M</kbd> music ·{" "}
+              <kbd className="text-slate-300">Space</kbd> stop ·{" "}
+              <kbd className="text-slate-300">S</kbd> broken screen ·{" "}
               <kbd className="text-slate-300">1–8</kbd> brush
             </p>
             <p className="mt-1">
-              With the screen “broken”, press B: three beeps, then the map plays. A low beep means
-              it stopped. Edits made while broadcasting go out on the next pass.
+              With the screen “broken”, press B or M: three beeps, then the map plays. Both sounds
+              carry the same map — the phone decodes either one. A low beep means it stopped. Edits
+              made while broadcasting go out on the next pass.
             </p>
           </div>
         </aside>

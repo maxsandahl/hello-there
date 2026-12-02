@@ -3,8 +3,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Assembler } from "@/signal/assembler";
 import { MapCanvas } from "@/signal/MapCanvas";
-import { FRESHWATER, SIZE, routeToWater, sampleIsland, type Route as WaterRoute } from "@/signal/map";
-import { broadcastFrames } from "@/signal/protocol";
+import {
+  FRESHWATER,
+  SIZE,
+  routeToWater,
+  sampleIsland,
+  type Route as WaterRoute,
+} from "@/signal/map";
+import { broadcastFrames, type ToneSetName } from "@/signal/protocol";
 import { Receiver, type ReceiverEvent } from "@/signal/receiver";
 import { Broadcaster } from "@/signal/sender";
 
@@ -19,7 +25,10 @@ export const Route = createFileRoute("/receive")({
   component: Receive,
 });
 
-const TONE_LABELS = ["A", "B", "C", "D", "E", "sync"];
+const TONE_LABELS = {
+  signal: ["1", "2", "3", "4", "5", "sync"],
+  music: ["C", "D", "E", "G", "A", "sync"],
+} as const;
 
 function Receive() {
   const receiver = useRef<Receiver | null>(null);
@@ -30,6 +39,7 @@ function Receive() {
   const [, setRevision] = useState(0);
   const [levels, setLevels] = useState<number[]>([]);
   const [current, setCurrent] = useState(-1);
+  const [heardVia, setHeardVia] = useState<ToneSetName>("signal");
   const [good, setGood] = useState(0);
   const [bad, setBad] = useState(0);
   const [flashRow, setFlashRow] = useState<number | undefined>(undefined);
@@ -57,6 +67,7 @@ function Receive() {
       if (!r) return;
       setLevels(Array.from(r.levels));
       setCurrent(r.current);
+      setHeardVia(r.activeSet);
     }, 50);
     return () => window.clearInterval(t);
   }, [listening]);
@@ -100,7 +111,7 @@ function Receive() {
   };
 
   /** Plays a sample map into the decoder inside this browser — checks the decoder without a second device. */
-  const runSelfTest = async () => {
+  const runSelfTest = async (mode: ToneSetName) => {
     receiver.current?.stop();
     selfTest.current?.stop();
     const b = new Broadcaster();
@@ -115,7 +126,7 @@ function Receive() {
     setListening(true);
     const sample = sampleIsland();
     sample[5 * SIZE + 10] = FRESHWATER; // a spring for the route card
-    await b.start(broadcastFrames(sample, 7));
+    await b.start(broadcastFrames(sample, mode === "music" ? 6 : 7), mode);
   };
 
   const clear = () => {
@@ -173,7 +184,7 @@ function Receive() {
           </div>
         ) : (
           <>
-            <Meter levels={levels} current={current} />
+            <Meter levels={levels} current={current} via={heardVia} />
             <div className="flex items-center justify-between font-mono text-xs text-slate-400">
               <span>
                 Rows {received}/{SIZE} · good frames {good} · rejected {bad}
@@ -189,13 +200,16 @@ function Receive() {
           </>
         )}
 
-        <button
-          type="button"
-          onClick={() => void runSelfTest()}
-          className="self-center text-xs text-slate-500 underline"
-        >
-          Self-test the decoder (plays a sample map on this device)
-        </button>
+        <p className="text-center text-xs text-slate-500">
+          Self-test on this device:{" "}
+          <button type="button" onClick={() => void runSelfTest("signal")} className="underline">
+            signal
+          </button>{" "}
+          ·{" "}
+          <button type="button" onClick={() => void runSelfTest("music")} className="underline">
+            music
+          </button>
+        </p>
       </div>
     </main>
   );
@@ -256,10 +270,17 @@ function RouteCard({ route }: { route: WaterRoute | null }) {
   );
 }
 
-function Meter({ levels, current }: { levels: number[]; current: number }) {
+function Meter({ levels, current, via }: { levels: number[]; current: number; via: ToneSetName }) {
   return (
-    <div className="flex h-20 items-end gap-2 rounded-xl border border-white/10 bg-white/5 p-3">
-      {TONE_LABELS.map((label, i) => {
+    <div className="relative flex h-24 items-end gap-2 rounded-xl border border-white/10 bg-white/5 p-3 pt-6">
+      <span
+        className={`absolute left-3 top-1.5 font-mono text-[10px] uppercase tracking-[0.2em] ${
+          via === "music" ? "text-fuchsia-300" : "text-cyan-300"
+        }`}
+      >
+        {via === "music" ? "♪ hearing music" : "hearing signal"}
+      </span>
+      {TONE_LABELS[via].map((label, i) => {
         const db = levels[i] ?? -120;
         const h = Math.max(4, Math.min(100, ((db + 110) / 80) * 100));
         const on = current === i;
@@ -268,7 +289,13 @@ function Meter({ levels, current }: { levels: number[]; current: number }) {
             <div className="flex h-12 w-full items-end">
               <div
                 className={`w-full rounded-sm transition-[height] duration-75 ${
-                  on ? (i === 5 ? "bg-amber-300" : "bg-cyan-300") : "bg-white/20"
+                  on
+                    ? i === 5
+                      ? "bg-amber-300"
+                      : via === "music"
+                        ? "bg-fuchsia-300"
+                        : "bg-cyan-300"
+                    : "bg-white/20"
                 }`}
                 style={{ height: `${h}%` }}
               />

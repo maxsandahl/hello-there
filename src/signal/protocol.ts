@@ -17,6 +17,21 @@ import { ROW_BYTES, SIZE, mapHash, packRow, type MapData } from "./map";
 
 export const DATA_FREQS = [2000, 2400, 2800, 3200, 3600] as const;
 export const SYNC_FREQ = 4400;
+
+/**
+ * Two "voices" carry the same bits. "signal" is the plain modem; "music" uses a
+ * C-major pentatonic scale (C7 D7 E7 G7 A7, sync on C8), so any sequence of
+ * symbols is a melody that never sounds out of key. The phone listens for both.
+ */
+export type ToneSetName = "signal" | "music";
+export interface ToneSet {
+  data: readonly number[]; // 5 frequencies
+  sync: number;
+}
+export const TONE_SETS: Record<ToneSetName, ToneSet> = {
+  signal: { data: DATA_FREQS, sync: SYNC_FREQ },
+  music: { data: [2093.0, 2349.3, 2637.0, 3136.0, 3520.0], sync: 4186.0 },
+};
 export const SYNC_TONE = DATA_FREQS.length; // index 5 in "tone space"
 export const PAYLOAD_BYTES = ROW_BYTES; // 6
 export const FRAME_BYTES = PAYLOAD_BYTES + 2; // 8
