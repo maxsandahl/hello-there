@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 
 import QRCode from "qrcode";
 
+import { lockCamera, unlockCamera } from "@/game/camera";
 import { cloudAvailable, joinRoom, randomRoomCode } from "@/game/net";
 import { PhoneHub } from "@/game/phones";
 import { Renderer } from "@/game/render";
@@ -202,6 +203,8 @@ function Game() {
     if (countdown !== null) return;
     let n = 3;
     setCountdown(n);
+    // Let the camera auto-adjust to the empty scene during the countdown, then freeze it.
+    void unlockCamera(videoRef.current);
     const id = window.setInterval(() => {
       n--;
       if (n > 0) {
@@ -209,7 +212,7 @@ function Game() {
       } else {
         window.clearInterval(id);
         setCountdown(null);
-        visionRef.current?.startCalibration(15);
+        void lockCamera(videoRef.current).then(() => visionRef.current?.startCalibration(15));
       }
     }, 1000);
   }, [countdown]);

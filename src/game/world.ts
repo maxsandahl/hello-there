@@ -26,6 +26,7 @@ export interface Hero {
   state: HeroState;
   t: number; // seconds in the current dead/won state
   phase: number; // walk animation phase
+  air: number; // seconds without ground under the feet
 }
 
 export const HERO_W = 5;
@@ -33,6 +34,10 @@ export const HERO_H = 9;
 const MAX_STEP = 3; // rows the hero can step up without stopping
 const GRAVITY = 160; // cells/s²
 const MAX_FALL = 90; // cells/s
+/** Ground may vanish this long (camera flicker, a late phone frame) before the walker falls. */
+const COYOTE_TIME = 0.18;
+/** A silhouette appearing far above the feet (someone walking past) doesn't teleport the walker. */
+const MAX_LIFT = 12;
 
 export class World {
   readonly cliffTop: number;
@@ -65,7 +70,7 @@ export class World {
   }
 
   private spawn(): Hero {
-    return { x: this.startX, y: this.cliffTop, vy: 0, state: "walk", t: 0, phase: 0 };
+    return { x: this.startX, y: this.cliffTop, vy: 0, state: "walk", t: 0, phase: 0, air: 0 };
   }
 
   respawn() {
@@ -105,12 +110,22 @@ export class World {
 
     // A silhouette rising into the hero lifts it up to the new surface.
     if (feet - 1 >= 0 && this.solidAt(mask, hero.x, feet - 1) && hero.vy >= 0) {
-      hero.y = this.surfaceAbove(mask, hero.x, feet - 1);
-      hero.vy = 0;
-      feet = hero.y;
+      const top = this.surfaceAbove(mask, hero.x, feet - 1);
+      if (feet - top <= MAX_LIFT) {
+        hero.y = top;
+        hero.vy = 0;
+        feet = hero.y;
+      }
     }
 
-    const grounded = hero.vy >= 0 && this.solidAt(mask, hero.x, feet);
+    let grounded = hero.vy >= 0 && this.solidAt(mask, hero.x, feet);
+    if (grounded) {
+      hero.air = 0;
+    } else if (hero.vy === 0 && hero.air < COYOTE_TIME) {
+      // Ground blinked out for a moment: keep standing instead of dropping.
+      hero.air += dt;
+      grounded = true;
+    }
 
     // Gravity and landing.
     if (grounded) {
@@ -149,7 +164,8 @@ export class World {
     }
     if (!blocked) hero.phase += dt * 10;
 
-    const onGround = hero.vy === 0 && this.solidAt(mask, hero.x, Math.floor(hero.y));
+    const onGround =
+      hero.vy === 0 && (hero.air > 0 || this.solidAt(mask, hero.x, Math.floor(hero.y)));
     hero.state = blocked ? "blocked" : onGround ? "walk" : "fall";
 
     if (hero.y > this.h + HERO_H * 2) {

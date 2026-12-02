@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 
+import { keepScreenAwake, lockCamera, unlockCamera } from "@/game/camera";
 import { joinRoom, packMask, type Room } from "@/game/net";
 import { PHONE_GRID } from "@/game/phones";
 import { Vision } from "@/game/vision";
@@ -17,7 +18,7 @@ export const Route = createFileRoute("/join/$room")({
 });
 
 const NAMES = ["Fox", "Owl", "Moth", "Otter", "Lynx", "Wren", "Seal", "Hare", "Crow", "Newt"];
-const SEND_EVERY_MS = 100;
+const SEND_EVERY_MS = 66; // ~15 updates per second
 
 type Facing = "user" | "environment";
 
@@ -158,12 +159,16 @@ function Join() {
     };
     raf = requestAnimationFrame(frame);
 
+    let releaseWake = () => {};
+    void keepScreenAwake().then((release) => (releaseWake = release));
+
     const bye = () => room.send("bye", { id });
     window.addEventListener("pagehide", bye);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("pagehide", bye);
       bye();
+      releaseWake();
       room.close();
     };
   }, [code, id, name]);
@@ -172,16 +177,28 @@ function Join() {
     if (countdown !== null) return;
     let n = 2;
     setCountdown(n);
+    // Let the camera auto-adjust to the empty scene during the countdown, then freeze it.
+    void unlockCamera(videoRef.current);
     const t = window.setInterval(() => {
       n--;
       if (n > 0) setCountdown(n);
       else {
         window.clearInterval(t);
         setCountdown(null);
-        visionRef.current?.startCalibration(10);
+        void lockCamera(videoRef.current).then(() => visionRef.current?.startCalibration(10));
       }
     }, 1000);
   }, [countdown]);
+
+  // Calibrate automatically the first time each camera starts, so players
+  // don't have to find the button; they can still re-calibrate any time.
+  const autoCalibrated = useRef<Facing | null>(null);
+  useEffect(() => {
+    if (cam !== "on" || autoCalibrated.current === facing) return;
+    autoCalibrated.current = facing;
+    const t = window.setTimeout(calibrate, 700);
+    return () => window.clearTimeout(t);
+  }, [cam, facing, calibrate]);
 
   // Finger drawing: works without a camera, and adds to what the camera sees.
   const paint = (e: PointerEvent<HTMLCanvasElement>) => {

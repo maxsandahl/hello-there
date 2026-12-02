@@ -5,6 +5,12 @@
  * optionally mirrored, and scaled down to a w×h grid. Each cell is marked solid
  * when it differs from a calibrated empty background ("diff" mode) or when it
  * is darker than a threshold ("dark" mode, for a dark silhouette on a light wall).
+ *
+ * Diff mode is made robust for a real room:
+ * - global brightness changes (auto-exposure, clouds) are compensated per frame;
+ * - soft shadows (darker but same colour) are not counted as solid;
+ * - hysteresis keeps edges from flickering;
+ * - the background slowly adapts wherever nobody is standing.
  */
 export type DetectMode = "diff" | "dark";
 
@@ -22,6 +28,8 @@ export class Vision {
   mask = new Uint8Array(0);
   private raw = new Uint8Array(0);
   private bg: Float32Array | null = null;
+  /** How fast empty background cells follow slow lighting drift (per frame). */
+  private adaptRate = 0.02;
   private calibSum: Float32Array | null = null;
   private calibLeft = 0;
   private calibTotal = 0;
@@ -85,6 +93,8 @@ export class Vision {
     const sy = (vh - sh) / 2;
     const { ctx } = this;
     ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high"; // area-average the downscale: much less pixel noise
     if (this.mirror) {
       ctx.translate(this.w, 0);
       ctx.scale(-1, 1);
@@ -117,25 +127,65 @@ export class Vision {
     }
 
     const raw = this.raw;
+    const prev = this.mask; // last frame's result, for hysteresis
     if (this.mode === "diff") {
       const bg = this.bg;
       if (!bg) {
         raw.fill(0);
       } else {
-        const t = this.diffThreshold;
+        // Exposure compensation: match this frame's brightness to the background,
+        // measured only over cells that were background last frame.
+        let sumF = 0;
+        let sumB = 0;
         for (let i = 0; i < n; i++) {
-          const d =
-            Math.abs(data[i * 4]! - bg[i * 3]!) +
-            Math.abs(data[i * 4 + 1]! - bg[i * 3 + 1]!) +
-            Math.abs(data[i * 4 + 2]! - bg[i * 3 + 2]!);
-          raw[i] = d > t ? 1 : 0;
+          if (prev[i]) continue;
+          sumF += data[i * 4]! + data[i * 4 + 1]! + data[i * 4 + 2]!;
+          sumB += bg[i * 3]! + bg[i * 3 + 1]! + bg[i * 3 + 2]!;
+        }
+        const gain = sumF > 0 ? Math.min(2, Math.max(0.5, sumB / sumF)) : 1;
+
+        const on = this.diffThreshold;
+        const off = on * 0.6;
+        for (let i = 0; i < n; i++) {
+          const r = data[i * 4]! * gain;
+          const g = data[i * 4 + 1]! * gain;
+          const b = data[i * 4 + 2]! * gain;
+          const br = bg[i * 3]!;
+          const bgc = bg[i * 3 + 1]!;
+          const bb = bg[i * 3 + 2]!;
+          const d = Math.abs(r - br) + Math.abs(g - bgc) + Math.abs(b - bb);
+
+          let solid = d > (prev[i] ? off : on);
+          if (solid) {
+            // Shadow test: a bit darker than the background but the same colour.
+            const lf = r + g + b + 1;
+            const lb = br + bgc + bb + 1;
+            const ratio = lf / lb;
+            if (ratio > 0.45 && ratio < 0.92) {
+              const chroma =
+                Math.abs(r / lf - br / lb) +
+                Math.abs(g / lf - bgc / lb) +
+                Math.abs(b / lf - bb / lb);
+              if (chroma < 0.06) solid = false;
+            }
+          }
+          raw[i] = solid ? 1 : 0;
+
+          // Let the background follow slow lighting drift where nobody is standing.
+          if (!solid && !prev[i]) {
+            const k = this.adaptRate;
+            bg[i * 3] = br + (data[i * 4]! - br) * k;
+            bg[i * 3 + 1] = bgc + (data[i * 4 + 1]! - bgc) * k;
+            bg[i * 3 + 2] = bb + (data[i * 4 + 2]! - bb) * k;
+          }
         }
       }
     } else {
-      const t = this.darkThreshold;
+      const on = this.darkThreshold;
+      const off = on * 1.15;
       for (let i = 0; i < n; i++) {
         const lum = 0.299 * data[i * 4]! + 0.587 * data[i * 4 + 1]! + 0.114 * data[i * 4 + 2]!;
-        raw[i] = lum < t ? 1 : 0;
+        raw[i] = lum < (prev[i] ? off : on) ? 1 : 0;
       }
     }
 
