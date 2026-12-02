@@ -1,4 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
+
+const PUBLISHED = "https://anything-can-begin.lovable.app";
 
 // The home route ships no og:image, so serve-time hosting can inject the
 // project's social preview (explicit og:image or latest screenshot).
@@ -14,6 +18,27 @@ export const Route = createFileRoute("/")({
   }),
   component: Index,
 });
+
+function PhoneQr() {
+  const [url, setUrl] = useState(`${PUBLISHED}/receive`);
+  useEffect(() => {
+    const o = window.location.origin;
+    if (!/localhost|127\.0\.0\.1|id-preview--/.test(o)) setUrl(`${o}/receive`);
+  }, []);
+  return (
+    <Link
+      to="/receive"
+      aria-label="Phone: scan to listen and redraw"
+      className="flex flex-col items-center rounded-2xl border border-cyan-300/40 bg-cyan-300/10 px-6 py-5 hover:bg-cyan-300/20"
+    >
+      <p className="font-mono text-xs uppercase tracking-[0.2em] text-cyan-300">Phone · scan me</p>
+      <div className="mt-3 rounded-lg bg-white p-2">
+        <QRCodeSVG value={url} size={132} />
+      </div>
+      <p className="mt-2 text-sm font-semibold">Listen & redraw</p>
+    </Link>
+  );
+}
 
 function Index() {
   return (
@@ -35,13 +60,7 @@ function Index() {
           <p className="font-mono text-xs uppercase tracking-[0.2em] text-amber-300">Laptop</p>
           <p className="mt-1 text-xl font-semibold">Draw & broadcast</p>
         </Link>
-        <Link
-          to="/receive"
-          className="rounded-2xl border border-cyan-300/40 bg-cyan-300/10 px-6 py-5 text-left hover:bg-cyan-300/20"
-        >
-          <p className="font-mono text-xs uppercase tracking-[0.2em] text-cyan-300">Phone</p>
-          <p className="mt-1 text-xl font-semibold">Listen & redraw</p>
-        </Link>
+        <PhoneQr />
       </div>
       <p className="mt-8 max-w-md text-sm text-slate-500">
         Open both pages and allow the microphone on the phone first. Then turn off Wi-Fi and mobile
