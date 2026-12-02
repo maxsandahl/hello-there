@@ -1,5 +1,4 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 
 const PUBLISHED = "https://anything-can-begin.lovable.app";
@@ -20,11 +19,9 @@ export const Route = createFileRoute("/")({
 });
 
 function PhoneQr() {
-  const [url, setUrl] = useState(`${PUBLISHED}/receive`);
-  useEffect(() => {
-    const o = window.location.origin;
-    if (!/localhost|127\.0\.0\.1|id-preview--/.test(o)) setUrl(`${o}/receive`);
-  }, []);
+  // Always the public published address: editor previews (lovableproject.com,
+  // id-preview--…) and localhost need a Lovable login or aren't reachable from a phone.
+  const url = `${PUBLISHED}/receive`;
   return (
     <Link
       to="/receive"
