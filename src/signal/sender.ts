@@ -111,8 +111,16 @@ export class Broadcaster {
   extraOutput: AudioNode | null = null;
 
   async ensureContext(): Promise<AudioContext> {
-    if (!this.ctx) this.ctx = new AudioContext();
-    if (this.ctx.state === "suspended") await this.ctx.resume();
+    // A closed context (or one stuck after sleep / an output-device change) stays silent: start a fresh one.
+    if (!this.ctx || this.ctx.state === "closed") this.ctx = new AudioContext();
+    if (this.ctx.state !== "running") {
+      await Promise.race([this.ctx.resume(), new Promise((r) => setTimeout(r, 500))]);
+      if ((this.ctx.state as string) !== "running" && !this.playing) {
+        void this.ctx.close().catch(() => {});
+        this.ctx = new AudioContext();
+        await this.ctx.resume().catch(() => {});
+      }
+    }
     return this.ctx;
   }
 
