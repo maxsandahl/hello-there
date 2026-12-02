@@ -24,7 +24,7 @@ export const SPEED_KMH: Record<number, number> = {
   [SAND]: 3,
   [GRASS]: 4,
   [FOREST]: 2,
-  [ROCK]: 0.8, // climbing
+  [ROCK]: 0, // mountains: too steep, walk around them
   [FRESHWATER]: 3,
   [TRAIL]: 5,
   [WRECK]: 3,
@@ -34,7 +34,6 @@ export const TERRAIN_NAMES: Record<number, string> = {
   [SAND]: "beach",
   [GRASS]: "meadow",
   [FOREST]: "forest",
-  [ROCK]: "rocks",
   [FRESHWATER]: "water's edge",
   [TRAIL]: "trail",
   [WRECK]: "wreckage",
@@ -161,7 +160,7 @@ export function findWaterRoute(map: MapData): WaterRoute {
       const nx = x + d.dx;
       const ny = y + d.dy;
       if (!passable(nx, ny)) continue;
-      // No cutting corners past the sea or off a cliff edge.
+      // No cutting corners past the sea or a mountain.
       if (d.dx && d.dy && (!passable(x + d.dx, y) || !passable(x, y + d.dy))) continue;
       const j = ny * SIZE + nx;
       const nc = c + stepMinutes(map[i]!, map[j]!, d.dx && d.dy ? Math.SQRT2 : 1);

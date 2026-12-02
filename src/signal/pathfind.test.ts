@@ -39,7 +39,7 @@ describe("findWaterRoute", () => {
     expect(r.legs).toEqual([{ direction: "east", meters: 2500, terrain: "meadow" }]);
   });
 
-  it("goes around a mountain instead of climbing it", () => {
+  it("never crosses a mountain, even when going around is much longer", () => {
     const m = land();
     set(m, 2, 8, WRECK);
     set(m, 12, 8, FRESHWATER);
@@ -59,6 +59,33 @@ describe("findWaterRoute", () => {
     if (r.kind !== "route") throw new Error("no route");
     const onTrail = r.path.filter((p) => at(m, p.x, p.y) === TRAIL).length;
     expect(onTrail).toBeGreaterThan(5);
+  });
+
+  it("reports when a mountain ridge walls off the spring", () => {
+    const m = land();
+    for (let y = 0; y < SIZE; y++) set(m, 8, y, ROCK);
+    set(m, 2, 8, WRECK);
+    set(m, 12, 8, FRESHWATER);
+    expect(findWaterRoute(m).kind).toBe("unreachable");
+  });
+
+  it("slips through a one-tile pass in the mountains", () => {
+    const m = land();
+    for (let y = 0; y < SIZE; y++) set(m, 8, y, ROCK);
+    set(m, 8, 3, GRASS); // the pass
+    set(m, 2, 8, WRECK);
+    set(m, 12, 8, FRESHWATER);
+    const r = findWaterRoute(m);
+    if (r.kind !== "route") throw new Error("no route");
+    expect(r.path).toContainEqual({ x: 8, y: 3 });
+  });
+
+  it("can't squeeze diagonally between peaks that touch at the corners", () => {
+    const m = land();
+    for (let k = 0; k < SIZE; k++) set(m, k, k, ROCK); // a diagonal ridge
+    set(m, 12, 3, WRECK);
+    set(m, 3, 12, FRESHWATER);
+    expect(findWaterRoute(m).kind).toBe("unreachable");
   });
 
   it("reports when the spring is cut off by the sea", () => {

@@ -266,7 +266,7 @@ function RouteCard({ route }: { route: WaterRoute }) {
     return (
       <div className="rounded-xl border border-rose-300/40 bg-rose-400/10 px-4 py-3 text-sm text-rose-100">
         <p className="font-semibold">No way there on foot</p>
-        <p>The fresh water is cut off by the sea. You'll need to build a raft.</p>
+        <p>The fresh water is cut off by the sea or the mountains. You'll need to build a raft.</p>
       </div>
     );
   }
