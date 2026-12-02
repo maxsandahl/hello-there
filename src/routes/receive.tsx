@@ -3,13 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Assembler } from "@/signal/assembler";
 import { MapCanvas } from "@/signal/MapCanvas";
-import {
-  FRESHWATER,
-  SIZE,
-  routeToWater,
-  sampleIsland,
-  type Route as WaterRoute,
-} from "@/signal/map";
+import { FRESHWATER, SIZE, sampleIsland } from "@/signal/map";
+import { findWaterRoute, type WaterRoute } from "@/signal/pathfind";
 import { broadcastFrames, type ToneSetName } from "@/signal/protocol";
 import { Receiver, type ReceiverEvent } from "@/signal/receiver";
 import { Broadcaster } from "@/signal/sender";
@@ -139,7 +134,9 @@ function Receive() {
   const a = assembler.current;
   const hidden = a.rows.map((r) => !r);
   const received = a.received;
-  const route: WaterRoute | null = a.status === "verified" ? routeToWater(a.map()) : null;
+  // Computed right here on the phone from the received tiles — no network involved.
+  const water: WaterRoute | null = a.status === "verified" ? findWaterRoute(a.map()) : null;
+  const route = water?.kind === "route" ? water : null;
 
   return (
     <main className="min-h-[100dvh] bg-[#0b1018] px-4 py-5 text-slate-100">
@@ -158,7 +155,7 @@ function Receive() {
 
         <StatusBanner status={a.status} received={received} listening={listening} />
 
-        {a.status === "verified" && <RouteCard route={route} />}
+        {water && <RouteCard route={water} />}
 
         <MapCanvas
           map={a.map()}
@@ -246,26 +243,60 @@ function StatusBanner({
   );
 }
 
-function RouteCard({ route }: { route: WaterRoute | null }) {
-  if (!route) {
+function formatDistance(m: number) {
+  return m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${m} m`;
+}
+
+function formatTime(min: number) {
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  const rest = min % 60;
+  return rest ? `${h} h ${rest} min` : `${h} h`;
+}
+
+function RouteCard({ route }: { route: WaterRoute }) {
+  if (route.kind === "missing") {
     return (
       <div className="rounded-xl border border-amber-300/30 bg-amber-300/10 px-4 py-3 text-sm text-amber-100">
-        The map has no crash site or no freshwater marked — no route to plot.
+        No {route.what} on this map, so there's no route to plan.
       </div>
     );
   }
-  const km = route.meters >= 1000 ? `${(route.meters / 1000).toFixed(1)} km` : `${route.meters} m`;
-  const hours = Math.max(0.25, route.meters / 3000); // ~3 km/h through jungle
+  if (route.kind === "unreachable") {
+    return (
+      <div className="rounded-xl border border-rose-300/40 bg-rose-400/10 px-4 py-3 text-sm text-rose-100">
+        <p className="font-semibold">No way there on foot</p>
+        <p>The fresh water is cut off by the sea. You'll need to build a raft.</p>
+      </div>
+    );
+  }
   return (
     <div className="rounded-xl border border-amber-300/40 bg-amber-300/10 px-4 py-3">
-      <p className="font-mono text-xs uppercase tracking-[0.25em] text-amber-300">Route to water</p>
+      <p className="font-mono text-xs uppercase tracking-[0.25em] text-amber-300">
+        Fastest route to water · planned offline
+      </p>
       <p className="mt-1 text-lg font-semibold">
-        Freshwater {km} {route.bearing} of the crash site
+        {formatTime(route.minutes)} on foot · {formatDistance(route.meters)}
       </p>
       <p className="text-sm text-amber-100/80">
-        About {hours < 1 ? `${Math.round(hours * 60)} min` : `${hours.toFixed(1)} h`} on foot.
-        Follow the dashed line.
+        The spring is {formatDistance(route.straightMeters)} {route.bearing} of the crash site as
+        the crow flies.
       </p>
+      <ol className="mt-2 space-y-0.5 text-sm text-amber-50">
+        {route.legs.map((leg, i) => (
+          <li key={i} className="flex gap-2">
+            <span className="w-5 shrink-0 text-right font-mono text-amber-300/80">{i + 1}.</span>
+            <span>
+              {formatDistance(leg.meters)} {leg.direction}
+              <span className="text-amber-100/60"> · {leg.terrain}</span>
+            </span>
+          </li>
+        ))}
+        <li className="flex gap-2">
+          <span className="w-5 shrink-0 text-right font-mono text-amber-300/80">💧</span>
+          <span>Fresh water.</span>
+        </li>
+      </ol>
     </div>
   );
 }

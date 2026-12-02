@@ -18,8 +18,10 @@ import {
   TRAIL,
   WRECK,
   type MapData,
-  type Route,
 } from "./map";
+import type { WaterRoute } from "./pathfind";
+
+type FoundRoute = Extract<WaterRoute, { kind: "route" }>;
 
 interface Props {
   map: MapData;
@@ -27,7 +29,7 @@ interface Props {
   hiddenRows?: boolean[] | undefined;
   highlightRow?: number | undefined;
   flashRow?: number | undefined;
-  route?: Route | null | undefined;
+  route?: FoundRoute | null | undefined;
   showGrid?: boolean;
   className?: string;
 }
@@ -44,8 +46,25 @@ export function MapCanvas({
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const painting = useRef(false);
-  const props = useRef({ map, hiddenRows, highlightRow, flashRow, route, showGrid });
-  props.current = { map, hiddenRows, highlightRow, flashRow, route, showGrid };
+  // When a new route appears, animate it being traced from the wreck to the water.
+  const routeKey = route ? route.path.map((p) => p.x + "," + p.y).join(";") : "";
+  const routeStart = useRef({ key: "", at: 0 });
+  if (routeStart.current.key !== routeKey) {
+    routeStart.current = {
+      key: routeKey,
+      at: typeof performance !== "undefined" ? performance.now() / 1000 : 0,
+    };
+  }
+  const props = useRef({ map, hiddenRows, highlightRow, flashRow, route, showGrid, routeAt: 0 });
+  props.current = {
+    map,
+    hiddenRows,
+    highlightRow,
+    flashRow,
+    route,
+    showGrid,
+    routeAt: routeStart.current.at,
+  };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -99,7 +118,7 @@ export function MapCanvas({
   );
 }
 
-type DrawProps = Omit<Props, "onPaint" | "className">;
+type DrawProps = Omit<Props, "onPaint" | "className"> & { routeAt: number };
 
 /** Deterministic per-tile randomness, so trees don't jump around between frames. */
 function rand(x: number, y: number, k: number) {
@@ -108,7 +127,7 @@ function rand(x: number, y: number, k: number) {
 }
 
 function draw(ctx: CanvasRenderingContext2D, px: number, t: number, p: DrawProps) {
-  const { map, hiddenRows, highlightRow, flashRow, route, showGrid } = p;
+  const { map, hiddenRows, highlightRow, flashRow, route, showGrid, routeAt } = p;
   const c = px / SIZE;
   const at = (x: number, y: number) =>
     x < 0 || y < 0 || x >= SIZE || y >= SIZE ? OCEAN : (map[y * SIZE + x]! as number);
@@ -285,27 +304,57 @@ function draw(ctx: CanvasRenderingContext2D, px: number, t: number, p: DrawProps
     }
   }
 
-  // Route from the wreck to the spring (phone, once verified).
-  if (route) {
-    const fx = (route.from.x + 0.5) * c;
-    const fy = (route.from.y + 0.5) * c;
-    const tx = (route.to.x + 0.5) * c;
-    const ty = (route.to.y + 0.5) * c;
+  // Fastest route from the wreck to the spring (phone, once verified).
+  if (route && route.path.length > 1) {
+    const pts = route.path.map((q) => ({ x: (q.x + 0.5) * c, y: (q.y + 0.5) * c }));
+    // Trace it out over ~2.5 s, then keep it marching.
+    const progress = Math.min(1, Math.max(0, (t - routeAt) / 2.5));
+    const segs = pts.length - 1;
+    const upto = progress * segs;
+    const whole = Math.floor(upto);
+    const frac = upto - whole;
+    const head =
+      whole >= segs
+        ? pts[segs]!
+        : {
+            x: pts[whole]!.x + (pts[whole + 1]!.x - pts[whole]!.x) * frac,
+            y: pts[whole]!.y + (pts[whole + 1]!.y - pts[whole]!.y) * frac,
+          };
+    const trace = () => {
+      ctx.beginPath();
+      ctx.moveTo(pts[0]!.x, pts[0]!.y);
+      for (let k = 1; k <= whole && k < pts.length; k++) ctx.lineTo(pts[k]!.x, pts[k]!.y);
+      ctx.lineTo(head.x, head.y);
+    };
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "rgba(20,12,0,0.55)";
+    ctx.lineWidth = Math.max(4, c * 0.24);
+    trace();
+    ctx.stroke();
     ctx.strokeStyle = "#ffd166";
-    ctx.lineWidth = Math.max(2, c * 0.1);
+    ctx.lineWidth = Math.max(2, c * 0.12);
     ctx.setLineDash([c * 0.3, c * 0.2]);
     ctx.lineDashOffset = -t * c;
-    ctx.beginPath();
-    ctx.moveTo(fx, fy);
-    ctx.lineTo(tx, ty);
+    trace();
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.lineDashOffset = 0;
-    const ring = 0.5 + 0.5 * Math.sin(t * 4);
-    ctx.strokeStyle = `rgba(255,209,102,${0.5 + 0.5 * ring})`;
+    // The survivor walking it.
+    ctx.fillStyle = "#fff";
     ctx.beginPath();
-    ctx.arc(tx, ty, c * (0.6 + 0.25 * ring), 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.arc(head.x, head.y, c * 0.16, 0, Math.PI * 2);
+    ctx.fill();
+    if (progress >= 1) {
+      const tx = pts[segs]!.x;
+      const ty = pts[segs]!.y;
+      const ring = 0.5 + 0.5 * Math.sin(t * 4);
+      ctx.strokeStyle = `rgba(255,209,102,${0.5 + 0.5 * ring})`;
+      ctx.lineWidth = Math.max(2, c * 0.1);
+      ctx.beginPath();
+      ctx.arc(tx, ty, c * (0.6 + 0.25 * ring), 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
 
   // Rows not received yet: static.

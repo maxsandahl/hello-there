@@ -69,15 +69,3 @@ describe("assembler", () => {
     expect(v2[SIZE]!.index).toBe(SUMMARY_FRAME);
   });
 });
-
-describe("route", () => {
-  it("measures from the crash site to the nearest spring", async () => {
-    const { routeToWater, emptyMap, WRECK, FRESHWATER } = await import("./map");
-    const m = emptyMap();
-    m[10 * SIZE + 4] = WRECK;
-    m[6 * SIZE + 8] = FRESHWATER; // 4 tiles up, 4 right
-    const r = routeToWater(m)!;
-    expect(r.bearing).toBe("north-east");
-    expect(r.meters).toBe(1400); // √32 × 250 m ≈ 1414 → nearest 50
-  });
-});
