@@ -20,6 +20,8 @@ export class Renderer {
     mask: Uint8Array,
     time: number,
     preview: CanvasImageSource | null,
+    phoneLayers: { mask: Uint8Array; color: string }[] = [],
+    slots: { x: number; y: number; w: number; h: number; color: string; name: string }[] = [],
   ) {
     const s = W / world.w;
     const cliffY = world.cliffTop * s;
@@ -60,7 +62,26 @@ export class Renderer {
     }
 
     // Silhouette: dark shape with a glowing cyan rim.
-    this.drawMask(ctx, world, mask, W, H);
+    this.drawMask(ctx, world, mask, W, H, [14, 8, 30], "rgba(110,230,255,0.9)");
+
+    // Phone slots: a dashed frame per phone and its silhouette in the player's colour.
+    for (const slot of slots) {
+      ctx.save();
+      ctx.strokeStyle = slot.color;
+      ctx.globalAlpha = 0.5;
+      ctx.setLineDash([s * 1.5, s * 1.5]);
+      ctx.lineWidth = Math.max(1, s * 0.3);
+      ctx.strokeRect(slot.x * s, slot.y * s, slot.w * s, slot.h * s);
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = slot.color;
+      ctx.font = `600 ${Math.round(s * 2.4)}px system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.fillText(slot.name, (slot.x + slot.w / 2) * s, slot.y * s - s);
+      ctx.restore();
+    }
+    for (const layer of phoneLayers) {
+      this.drawMask(ctx, world, layer.mask, W, H, hexToRgb(layer.color), layer.color);
+    }
 
     // Cliffs.
     this.drawCliff(ctx, 0, cliffY, gx0, H - cliffY, s);
@@ -92,6 +113,8 @@ export class Renderer {
     mask: Uint8Array,
     W: number,
     H: number,
+    rgb: [number, number, number],
+    glow: string,
   ) {
     const { w, h } = world;
     if (this.maskCanvas.width !== w || this.maskCanvas.height !== h) {
@@ -103,16 +126,16 @@ export class Renderer {
     if (!img) return;
     const d = img.data;
     for (let i = 0; i < w * h; i++) {
-      d[i * 4] = 14;
-      d[i * 4 + 1] = 8;
-      d[i * 4 + 2] = 30;
+      d[i * 4] = rgb[0];
+      d[i * 4 + 1] = rgb[1];
+      d[i * 4 + 2] = rgb[2];
       d[i * 4 + 3] = mask[i] ? 235 : 0;
     }
     this.maskCtx.putImageData(img, 0, 0);
 
     ctx.save();
     ctx.imageSmoothingEnabled = true;
-    ctx.shadowColor = "rgba(110,230,255,0.9)";
+    ctx.shadowColor = glow;
     ctx.shadowBlur = 18;
     ctx.drawImage(this.maskCanvas, 0, 0, W, H);
     ctx.restore();
@@ -203,4 +226,9 @@ function roundRect(
   ctx.arcTo(x, y + h, x, y, r);
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }

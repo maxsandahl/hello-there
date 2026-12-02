@@ -1,6 +1,10 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
+import QRCode from "qrcode";
+
+import { cloudAvailable, joinRoom, randomRoomCode } from "@/game/net";
+import { PhoneHub } from "@/game/phones";
 import { Renderer } from "@/game/render";
 import { Vision, type DetectMode } from "@/game/vision";
 import { LEVELS, World, type HeroState } from "@/game/world";
@@ -33,6 +37,7 @@ function Game() {
   const levelRef = useRef(0);
   const pointerRef = useRef<{ x: number; y: number; down: boolean; long: boolean } | null>(null);
   const showCamRef = useRef(false);
+  const hubRef = useRef<PhoneHub | null>(null);
 
   const [cam, setCam] = useState<CamState>("starting");
   const [level, setLevel] = useState(0);
@@ -43,6 +48,34 @@ function Game() {
   const [calibrated, setCalibrated] = useState(false);
   const [showCam, setShowCam] = useState(false);
   const [showUi, setShowUi] = useState(true);
+  const [roomCode, setRoomCode] = useState<string | null>(null);
+  const [qr, setQr] = useState<string | null>(null);
+  const [phones, setPhones] = useState<{ id: string; name: string; color: string }[]>([]);
+
+  // Room for phones: a short code (kept across reloads) and a QR code to the join page.
+  useEffect(() => {
+    let code = sessionStorage.getItem("shadow-bridge-room");
+    if (!code) {
+      code = randomRoomCode();
+      sessionStorage.setItem("shadow-bridge-room", code);
+    }
+    setRoomCode(code);
+    const url = `${window.location.origin}/join/${code}`;
+    void QRCode.toDataURL(url, {
+      margin: 1,
+      width: 360,
+      color: { dark: "#120a26", light: "#ffffff" },
+    }).then(setQr);
+    const room = joinRoom(code);
+    const hub = new PhoneHub(room);
+    hub.onChange = () =>
+      setPhones([...hub.phones.values()].map(({ id, name, color }) => ({ id, name, color })));
+    hubRef.current = hub;
+    return () => {
+      hubRef.current = null;
+      room.close();
+    };
+  }, []);
 
   // Camera.
   useEffect(() => {
@@ -79,7 +112,9 @@ function Game() {
     const vision = new Vision();
     visionRef.current = vision;
     const renderer = new Renderer();
-    let combined = new Uint8Array(0);
+    let own = new Uint8Array(0); // webcam + mouse
+    let combined = new Uint8Array(0); // own + phones (what the walker collides with)
+    let layers: Uint8Array[] = [];
     let lastState: HeroState = "walk";
     let raf = 0;
     let last = performance.now();
@@ -104,7 +139,9 @@ function Game() {
         world = new World(gw, gh, LEVELS[levelRef.current]!);
         worldRef.current = world;
         vision.resize(gw, gh);
+        own = new Uint8Array(gw * gh);
         combined = new Uint8Array(gw * gh);
+        layers = [];
         setCalibrated(vision.calibrated);
         setMode(vision.mode);
       }
@@ -117,8 +154,8 @@ function Game() {
         setCalibrated(true);
         setMode(vision.mode);
       }
-      if (gotFrame) combined.set(vision.mask);
-      else combined.fill(0);
+      if (gotFrame) own.set(vision.mask);
+      else own.fill(0);
       const p = pointerRef.current;
       if (p && p.down) {
         const px = Math.round((p.x / window.innerWidth) * gw);
@@ -126,9 +163,23 @@ function Game() {
         const half = Math.round(gw * (p.long ? 0.3 : 0.16));
         for (let y = py; y < Math.min(gh, py + 3); y++) {
           for (let x = Math.max(0, px - half); x < Math.min(gw, px + half); x++) {
-            if (y >= 0) combined[y * gw + x] = 1;
+            if (y >= 0) own[y * gw + x] = 1;
           }
         }
+      }
+
+      // Phones: each one's silhouette lands in its own slot over the chasm.
+      combined.set(own);
+      const hub = hubRef.current;
+      let phoneLayers: { mask: Uint8Array; color: string }[] = [];
+      let slots: { x: number; y: number; w: number; h: number; color: string; name: string }[] = [];
+      if (hub) {
+        hub.prune(now);
+        const list = [...hub.phones.values()];
+        while (layers.length < list.length) layers.push(new Uint8Array(gw * gh));
+        const rects = hub.paint(world, combined, layers);
+        phoneLayers = list.map((ph, i) => ({ mask: layers[i]!, color: ph.color }));
+        slots = rects.map((r, i) => ({ ...r, color: list[i]!.color, name: list[i]!.name }));
       }
 
       // Two physics substeps per frame keep fast falls from tunnelling.
@@ -136,7 +187,7 @@ function Game() {
       world.step(dt / 2, combined);
 
       const preview = showCamRef.current && gotFrame ? vision.frame : null;
-      renderer.draw(ctx, W, H, world, combined, now / 1000, preview);
+      renderer.draw(ctx, W, H, world, own, now / 1000, preview, phoneLayers, slots);
 
       if (world.hero.state !== lastState) {
         lastState = world.hero.state;
@@ -294,6 +345,39 @@ function Game() {
             ← Home
           </Link>
         </>
+      )}
+
+      {roomCode && (
+        <div className="absolute bottom-10 right-6 flex items-end gap-4">
+          {phones.length > 0 && (
+            <ul className="flex flex-col items-end gap-1.5 text-sm">
+              {phones.map((p) => (
+                <li
+                  key={p.id}
+                  className="rounded-full px-3 py-1 font-semibold text-black"
+                  style={{ backgroundColor: p.color }}
+                >
+                  {p.name}
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="flex flex-col items-center rounded-2xl bg-white/10 p-3 backdrop-blur">
+            {qr && <img src={qr} alt={`Join room ${roomCode}`} className="h-32 w-32 rounded-lg" />}
+            <p className="mt-2 text-xs uppercase tracking-[0.2em] text-white/70">Scan to join</p>
+            <p className="text-lg font-bold tracking-[0.3em]">{roomCode}</p>
+            {!cloudAvailable && (
+              <a
+                href={`/join/${roomCode}`}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-1 max-w-36 text-center text-[11px] leading-tight text-amber-200 underline"
+              >
+                Same-browser mode — open a phone tab here
+              </a>
+            )}
+          </div>
+        </div>
       )}
 
       {countdown !== null && (
